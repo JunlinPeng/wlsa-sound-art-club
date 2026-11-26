@@ -1,7 +1,7 @@
 /* ==========================================================================
    WLSA Sound Art Club — Shanghai Sound Map: admin console (#/admin).
    Three tabs — Review 审核 / Sounds 声音 / Members 成员.
-   Approve = storage.move(pending/ → approved/) + status update; rejecting
+   Approval publishes all associated recordings together. Rejecting
    REQUIRES a bilingual note (the DB also enforces it). All destructive
    actions are two-step. RLS + triggers remain the real backstop.
    ========================================================================== */
@@ -100,8 +100,8 @@
           + '<div class="submission-head"><h3>' + S.esc(r.title_en) + ' <span class="list-cn">' + S.esc(r.title_cn) + '</span></h3>'
           + (missing ? '<span class="badge badge-missing">Missing audio 缺音频</span>' : S.statusBadge(r.status))
           + '</div>'
-          + '<div class="list-meta">' + S.esc(S.label('category', r.category).cn) + ' · ' + S.esc(S.label('time', r.time_of_day).cn)
-          + ' · ' + S.esc(r.place_cn) + ' · by ' + S.esc(sub.display_name || sub.email || 'unknown') + '</div>'
+          + '<div class="list-meta">' + S.esc([S.label('category', r.category).cn, S.label('time', r.time_of_day).cn, r.place_cn].filter(Boolean).join(' · '))
+          + ' · by ' + S.esc(sub.display_name || sub.email || 'unknown') + '</div>'
           + '<div class="list-actions">'
           + (missing ? '' : '<button type="button" class="btn btn-sm" data-rev-play="' + S.esc(r.id) + '">Play 播放</button>')
           + '<a class="btn btn-sm" href="#/sound/' + S.esc(r.id) + '">Details 详情</a>'
@@ -140,27 +140,10 @@
 
     async function approve(row) {
       if (!row) return;
-      var storage = S.sb.storage.from('audio');
-      var path = row.audio_path;
-      var movedFrom = null;
-      if (path.indexOf('pending/') === 0) {
-        var to = 'approved/' + path.slice('pending/'.length);
-        var mv = await storage.move(path, to);
-        if (mv.error) {
-          S.showBanner('Cannot approve — the audio file is missing: ' + mv.error.message + ' · 音频文件缺失，无法通过。', 'error');
-          return;
-        }
-        movedFrom = path;
-        path = to;
-      }
-      var upd = await S.sb.from('sounds').update({
-        status: 'approved', audio_path: path,
-        approved_at: new Date().toISOString(), approved_by: S.state.user.id
-      }).eq('id', row.id);
-      if (upd.error) {
-        // Roll the object back so the pending row keeps pointing at a real file.
-        if (movedFrom) await storage.move(path, movedFrom).catch(function () {});
-        S.showBanner('Approve failed: ' + upd.error.message + ' · 通过失败。', 'error');
+      try {
+        await S.publishSound(row);
+      } catch (err) {
+        S.showBanner('Approval failed · 审核失败：' + err.message, 'error');
         return;
       }
       S.announce('Approved 已通过');
@@ -217,8 +200,8 @@
           return '<article class="card submission-card">'
             + '<div class="submission-head"><h3>' + S.esc(r.title_en) + ' <span class="list-cn">' + S.esc(r.title_cn) + '</span></h3>'
             + S.statusBadge(r.status) + '</div>'
-            + '<div class="list-meta">' + S.esc(S.label('category', r.category).cn) + ' · ' + S.esc(S.label('time', r.time_of_day).cn)
-            + ' · ' + S.esc(r.place_cn) + ' · ' + S.esc(String(r.created_at).slice(0, 10)) + '</div>'
+            + '<div class="list-meta">' + S.esc([S.label('category', r.category).cn, S.label('time', r.time_of_day).cn, r.place_cn].filter(Boolean).join(' · '))
+            + ' · ' + S.esc(String(r.created_at).slice(0, 10)) + '</div>'
             + '<div class="list-actions">'
             + (r.status === 'approved' ? '<button type="button" class="btn btn-sm" data-snd-play="' + S.esc(r.id) + '">Play 播放</button>' : '')
             + '<a class="btn btn-sm" href="#/sound/' + S.esc(r.id) + '">Details 详情</a>'
@@ -264,13 +247,13 @@
       }
       btn.disabled = true;
       (async function () {
-        if (row.audio_path) await S.sb.storage.from('audio').remove([row.audio_path]);  // best-effort
-        var del = await S.sb.from('sounds').delete().eq('id', row.id);
+        var del = await S.sb.from('sounds').delete().eq('id', row.id).eq('updated_at', row.updated_at).select('id').single();
         if (del.error) {
           S.showBanner('Delete failed: ' + del.error.message + ' · 删除失败。', 'error');
           btn.disabled = false;
           return;
         }
+        await S.sb.storage.from('audio').remove(S.recordingPaths(row));
         S.announce('Deleted 已删除');
         openTab('sounds');
       })();

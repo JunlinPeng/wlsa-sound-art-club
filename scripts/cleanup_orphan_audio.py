@@ -61,7 +61,7 @@ def main() -> int:
     sb = service_client()
 
     print("Loading all sounds rows ...")
-    st, rows = sb.rest("GET", "sounds", query="select=id,status,audio_path")
+    st, rows = sb.rest("GET", "sounds", query="select=id,status,audio_path,narration_cn_path,narration_en_path")
     if st >= 300 or not isinstance(rows, list):
         print(f"FAIL: could not load sounds rows ({st}): {str(rows)[:160]}")
         return 1
@@ -83,14 +83,14 @@ def main() -> int:
         name = obj.get("name") or ""
         parts = name.split("/")
         folder = parts[0] if parts else ""
-        stem = Path(parts[-1]).stem if parts else ""
+        stem = parts[-1].split(".", 1)[0] if parts else ""
         created = parse_iso(obj.get("created_at"))
 
         row = by_id.get(stem)
         if row is None:
             problem = "no matching row"
-        elif row["audio_path"] != name:
-            problem = f"path mismatch (row says {row['audio_path']})"
+        elif name not in (row["audio_path"], row["narration_cn_path"], row["narration_en_path"]):
+            problem = "object no longer referenced by row"
         elif folder == "approved" and row["status"] != "approved":
             problem = f"approved/ object but row status is {row['status']}"
         elif folder == "pending" and row["status"] not in ("pending", "rejected"):

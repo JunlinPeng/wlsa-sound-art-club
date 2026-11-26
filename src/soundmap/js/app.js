@@ -83,6 +83,42 @@
     return { key: key, en: key, cn: key };
   }
 
+  var recordingKeys = ['audio_path', 'narration_cn_path', 'narration_en_path'];
+
+  function recordingPaths(row) {
+    return recordingKeys.map(function (k) { return row[k]; }).filter(Boolean);
+  }
+
+  async function publishSound(row) {
+    var storage = sb.storage.from('audio');
+    var changes = { status: 'approved', approved_at: new Date().toISOString(), approved_by: state.user.id };
+    var copies = [];
+    var updating = false;
+    try {
+      for (var key of recordingKeys) {
+        if (!row[key]) continue;
+        var ext = row[key].split('.').pop();
+        var dest = 'approved/' + row.id + '.' + key.replace('_path', '') + '.' + crypto.randomUUID() + '.' + ext;
+        var copy = await storage.copy(row[key], dest);
+        if (copy.error) throw copy.error;
+        copies.push(dest);
+        changes[key] = dest;
+      }
+      updating = true;
+      var update = await sb.from('sounds').update(changes).eq('id', row.id)
+        .eq('updated_at', row.updated_at).select('id').single();
+      if (update.error) {
+        if (update.status >= 400 && update.status < 500) updating = false;
+        throw update.error;
+      }
+    } catch (err) {
+      if (copies.length && !updating) await storage.remove(copies);
+      throw err;
+    }
+    await storage.remove(recordingPaths(row));
+    state.approved = null;
+  }
+
   function announce(msg) {
     if (!liveRegion) return;
     liveRegion.textContent = '';
@@ -394,6 +430,8 @@
     TIME_COLORS: TIME_COLORS,
     esc: esc,
     label: label,
+    publishSound: publishSound,
+    recordingPaths: recordingPaths,
     announce: announce,
     showBanner: showBanner,
     statusBadge: statusBadge,

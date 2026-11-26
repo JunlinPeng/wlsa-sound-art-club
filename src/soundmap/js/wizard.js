@@ -1,8 +1,7 @@
 /* ==========================================================================
    WLSA Sound Art Club — Shanghai Sound Map: submit wizard + my submissions.
    #/submit           3-step wizard (member AND admin — admins get "Save &
-                     Publish"): recording → location → story. Row-first insert,
-                     upload to pending/<id>.<ext>, row deleted if upload fails.
+                     Publish"): sound → location → bilingual descriptions.
    #/submissions      Own rows with status badges, review notes, edit &
                      resubmit (RLS resets to pending), two-step withdraw.
    ========================================================================== */
@@ -12,17 +11,6 @@
   var S = window.SoundMap;
   var MAX_BYTES = 20 * 1024 * 1024;
   var BBOX = { lngMin: 120.0, lngMax: 122.5, latMin: 30.5, latMax: 32.0 };
-
-  var LICENSE_OPTIONS = [
-    { key: 'cc-by-sa', label: 'CC BY-SA — share alike (recommended 推荐)' },
-    { key: 'cc-by', label: 'CC BY — attribution 署名' },
-    { key: 'cc-by-nc-sa', label: 'CC BY-NC-SA — non-commercial share alike 非商业' },
-    { key: 'cc-by-nc', label: 'CC BY-NC — non-commercial 非商业' },
-    { key: 'cc0', label: 'CC0 — public domain 公共领域' },
-    { key: 'all-rights', label: 'All rights reserved 保留所有权利' }
-  ];
-
-  /* ------------------------------------------------------------ utilities -- */
 
   function uuid() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -35,12 +23,6 @@
   function extOf(name) {
     var m = /\.([a-z0-9]+)$/i.exec(name || '');
     return m ? m[1].toLowerCase() : '';
-  }
-
-  function todayLocal() {
-    var d = new Date();
-    function p(n) { return String(n).padStart(2, '0'); }
-    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
 
   function validateFile(file) {
@@ -92,13 +74,6 @@
     return lng >= BBOX.lngMin && lng <= BBOX.lngMax && lat >= BBOX.latMin && lat <= BBOX.latMax;
   }
 
-  function selectHtml(id, options, current) {
-    return '<select id="' + id + '">' + options.map(function (o) {
-      return '<option value="' + o.key + '"' + (current === o.key ? ' selected' : '') + '>'
-        + S.esc(o.en) + ' · ' + S.esc(o.cn) + '</option>';
-    }).join('') + '</select>';
-  }
-
   /* --------------------------------------------------------------- draft --- */
   /* Every field of the wizard lives in the render closure, so ANY re-render —
      a re-route, a sign-out, the tab coming back, the student clicking Map and
@@ -107,9 +82,8 @@
      re-render the student never asked for.
 
      Text is kept in localStorage, keyed per user so a shared school laptop
-     never shows one student another's draft. The chosen File is deliberately
-     not kept: it cannot be serialised, it is megabytes, and a restored draft
-     therefore asks for the recording to be picked again. */
+     never shows one student another's draft. The chosen files are deliberately
+     not kept. A restored draft asks for the recordings to be picked again. */
   var DRAFT_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
   function draftKey() {
@@ -117,8 +91,8 @@
   }
 
   /* Fields worth restoring — an untouched form must not look like a draft. */
-  var DRAFT_FIELDS = ['title_en', 'title_cn', 'place_cn', 'story_cn', 'story_en',
-    'transcript_cn', 'audio_description_cn', 'dialect_text'];
+  var DRAFT_FIELDS = ['title_en', 'title_cn', 'place_cn', 'audio_description_cn',
+    'audio_description_en', 'description_author'];
 
   function draftHasContent(d) {
     return DRAFT_FIELDS.some(function (k) { return d && d[k] && String(d[k]).trim(); });
@@ -129,7 +103,7 @@
     if (!key || w.mode !== 'create' || w.saving) return;
     try {
       localStorage.setItem(key, JSON.stringify({
-        step: w.step, hadFile: !!w.file, data: w.data, savedAt: Date.now()
+        step: w.step, hadFile: Object.keys(w.files).length > 0, data: w.data, savedAt: Date.now()
       }));
     } catch (e) { /* private mode or quota — a missing safety copy is not fatal */ }
   }
@@ -155,30 +129,24 @@
 
   /* ------------------------------------------------------------ step HTML -- */
 
+  function fileField(w, key, label) {
+    var selected = w.files[key] ? w.files[key].name : '';
+    if (!selected && w.row && w.row[key]) selected = 'Current recording saved · 已有录音，可选择新文件替换';
+    return '<div class="field"><label for="' + key + '">' + label + ' *</label>'
+      + '<input id="' + key + '" type="file" aria-describedby="note-' + key + '" accept=".mp3,.m4a,audio/mpeg,audio/mp4">'
+      + '<p class="hint" id="note-' + key + '" data-file-note="' + key + '">'
+      + (selected ? S.esc(selected) : 'MP3 / M4A · Up to 20 MB 每个文件最多 20 MB')
+      + '</p></div>';
+  }
+
   function step1Html(w) {
-    var fileNote = (w.mode === 'edit' && w.row && w.row.audio_path)
-      ? '<p class="hint">Current audio: <code>' + S.esc(w.row.audio_path) + '</code> — pick a file to replace it. '
-        + '当前音频：' + S.esc(w.row.audio_path) + '，选择新文件可替换。</p>'
-      : '';
-    return '<div class="wizard-step is-active">'
-      + '<h2>Step 1 · The recording <span class="nav-cn">录音</span></h2>'
-      + '<div class="field"><label>Audio file · 音频文件' + (w.mode === 'create' ? ' <span class="required">*</span>' : '') + '</label>'
-      + '<div class="file-drop" id="w-drop" tabindex="0" role="button" aria-label="Choose audio file 选择音频文件">'
-      + '<span id="w-drop-text">Click to choose an .mp3 or .m4a file (max 20 MB) · 点击选择 mp3 或 m4a 音频（不超过 20 MB）</span>'
-      + '<input type="file" id="w-file" accept=".mp3,.m4a,audio/mp3,audio/mp4,audio/x-m4a" hidden></div>'
-      + fileNote + '</div>'
+    return '<div class="wizard-step is-active"><h2>Step 1 · The sound 声音</h2>'
+      + fileField(w, 'audio_path', 'Original sound · 声音原始录音')
       + '<div class="field"><label for="w-title-en">Title (English) · 英文标题 <span class="required">*</span></label>'
-      + '<input id="w-title-en" type="text" maxlength="120" value="' + S.esc(w.data.title_en) + '" placeholder="e.g. The ferry horn at dawn 渡轮的汽笛">'
+      + '<input id="w-title-en" type="text" required maxlength="120" value="' + S.esc(w.data.title_en) + '" placeholder="e.g. The ferry horn at dawn 渡轮的汽笛">'
       + '<p class="hint">A short, vivid name for the sound. 给这段声音起一个简短生动的名字。</p></div>'
       + '<div class="field"><label for="w-title-cn">Title (中文) <span class="required">*</span></label>'
-      + '<input id="w-title-cn" type="text" maxlength="120" value="' + S.esc(w.data.title_cn) + '"></div>'
-      + '<div class="field"><label for="w-category">Category · 分类 <span class="required">*</span></label>'
-      + selectHtml('w-category', S.CATEGORIES, w.data.category) + '</div>'
-      + '<div class="field"><label for="w-time">Time of day · 时间段 <span class="required">*</span></label>'
-      + selectHtml('w-time', S.TIMES, w.data.time_of_day)
-      + '<p class="hint">“Hearing a Day in Shanghai” — pick the time slot of the recording. 这是「听见上海的一天」主题的时间段。</p></div>'
-      + '<div class="field"><label for="w-date">Recording date · 录音日期 <span class="required">*</span></label>'
-      + '<input id="w-date" type="date" value="' + S.esc(w.data.recorded_on) + '"></div>'
+      + '<input id="w-title-cn" type="text" required maxlength="120" value="' + S.esc(w.data.title_cn) + '"></div>'
       + '</div>';
   }
 
@@ -194,12 +162,10 @@
       + '<button id="w-search-btn" class="btn btn-sm" type="button">Search 搜索</button></div>'
       + '<div id="wizard-picker"></div>'
       + '<p id="w-selected" class="map-count">' + selected + '</p>'
+      + '<div class="field"><label for="w-place-cn">Exact place · 具体地点 *</label>'
+      + '<input id="w-place-cn" type="text" required value="' + S.esc(w.data.place_cn) + '" placeholder="e.g. School courtyard, east gate · 学校庭院东门"></div>'
       + '<button id="w-manual-toggle" class="btn btn-sm" type="button" aria-expanded="false">Enter coordinates manually 手动输入坐标</button>'
       + '<div id="w-manual" class="card" hidden>'
-      + '<div class="field"><label for="w-place-cn">Place name · 地点名称 <span class="required">*</span></label>'
-      + '<input id="w-place-cn" type="text" value="' + S.esc(w.data.place_cn) + '" placeholder="e.g. The Bund 外滩"></div>'
-      + '<div class="field"><label for="w-place-en">Place name (English) · 英文地名 <span class="hint">(optional)</span></label>'
-      + '<input id="w-place-en" type="text" value="' + S.esc(w.data.place_en) + '"></div>'
       + '<div class="field-row">'
       + '<div class="field"><label for="w-lng">Longitude · 经度 <span class="required">*</span></label>'
       + '<input id="w-lng" type="number" step="0.000001" min="120.0" max="122.5" value="' + (w.data.lng == null ? '' : Number(w.data.lng).toFixed(6)) + '"></div>'
@@ -212,34 +178,15 @@
   }
 
   function step3Html(w) {
-    return '<div class="wizard-step is-active">'
-      + '<h2>Step 3 · The story <span class="nav-cn">故事</span></h2>'
-      + '<div class="field"><label for="w-story-cn">The story (中文) · 声音背后的故事 <span class="required">*</span></label>'
-      + '<textarea id="w-story-cn" rows="4" placeholder="What makes this sound special? 这个声音有什么特别之处？">' + S.esc(w.data.story_cn) + '</textarea></div>'
-      + '<div class="field"><label for="w-story-en">The story (English) <span class="required">*</span></label>'
-      + '<textarea id="w-story-en" rows="4">' + S.esc(w.data.story_en) + '</textarea></div>'
-      + '<div class="field"><label for="w-transcript">Mandarin transcript · 普通话文字稿 <span class="required">*</span></label>'
-      + '<textarea id="w-transcript" rows="3" placeholder="Write down what is said in the recording. 写下录音里说的话。">' + S.esc(w.data.transcript_cn) + '</textarea></div>'
-      + '<div class="field"><label for="w-dialect-name">Dialect name · 方言名称 <span class="hint">(optional 可选)</span></label>'
-      + '<input id="w-dialect-name" type="text" value="' + S.esc(w.data.dialect_name) + '" placeholder="e.g. 上海话 Shanghainese"></div>'
-      + '<div class="field"><label for="w-dialect-text">Dialect text · 方言原文 <span class="hint">(optional)</span></label>'
-      + '<textarea id="w-dialect-text" rows="2">' + S.esc(w.data.dialect_text) + '</textarea></div>'
-      + '<div class="field"><label for="w-dialect-note">Dialect note · 方言说明 <span class="hint">(optional)</span></label>'
-      + '<textarea id="w-dialect-note" rows="2" placeholder="Explain what the dialect means. 解释方言的意思。">' + S.esc(w.data.dialect_note) + '</textarea>'
-      + '<p class="hint">Explaining the dialect is part of the club’s vision. 为方言作说明是社团计划的一部分。</p></div>'
-      + '<div class="field"><label for="w-ad-cn">Audio description (中文) · 音频描述 <span class="required">*</span></label>'
-      + '<textarea id="w-ad-cn" rows="3" placeholder="For visually impaired children: what is it, where, what does it feel like? 请为视障小朋友描述：是什么声音、在哪里、听起来是什么感觉？">' + S.esc(w.data.audio_description_cn) + '</textarea>'
-      + '<p class="hint">The detail page reads this aloud. 详情页会用语音朗读这段话。</p></div>'
-      + '<div class="field"><label for="w-ad-en">Audio description (English) <span class="hint">(optional)</span></label>'
-      + '<textarea id="w-ad-en" rows="2">' + S.esc(w.data.audio_description_en) + '</textarea></div>'
-      + '<div class="field"><label for="w-recorder">Recorded by · 录音人 <span class="required">*</span></label>'
-      + '<input id="w-recorder" type="text" value="' + S.esc(w.data.recorder_name) + '"></div>'
-      + '<div class="field"><label for="w-license">License · 授权方式 <span class="required">*</span></label>'
-      + '<select id="w-license">' + LICENSE_OPTIONS.map(function (l) {
-          return '<option value="' + l.key + '"' + (w.data.license === l.key ? ' selected' : '') + '>' + S.esc(l.label) + '</option>';
-        }).join('') + '</select>'
-      + '<p class="hint">Recordings may include minors’ voices — choose how others may use this sound. 录音可能包含未成年人的声音，请选择他人可以如何使用这段声音。</p></div>'
-      + '</div>';
+    return '<div class="wizard-step is-active"><h2>Step 3 · Descriptions 声音描述</h2>'
+      + ['cn', 'en'].map(function (lang) {
+        var label = lang === 'cn' ? 'Chinese 中文' : 'English 英文';
+        return '<div class="field"><label for="w-ad-' + lang + '">' + label + ' · Written description 文字描述 *</label>'
+          + '<textarea required id="w-ad-' + lang + '" rows="3">' + S.esc(w.data['audio_description_' + lang]) + '</textarea></div>'
+          + fileField(w, 'narration_' + lang + '_path', label + ' · Recorded description 描述录音');
+      }).join('')
+      + '<div class="field"><label for="w-author">Description by · 描述作者 *</label>'
+      + '<input id="w-author" type="text" required value="' + S.esc(w.data.description_author) + '"></div></div>';
   }
 
   /* ------------------------------------------------------------ the wizard -- */
@@ -252,18 +199,13 @@
       id: params.id || null,
       row: null,
       step: 0,
-      file: null,
+      files: {},
       saving: false,
       _cleanupStep2: null,
       data: {
         title_en: '', title_cn: '',
-        category: 'transport', time_of_day: 'morning', recorded_on: todayLocal(),
-        place_cn: '', place_en: '', lng: null, lat: null,
-        story_cn: '', story_en: '', transcript_cn: '',
-        dialect_name: '', dialect_text: '', dialect_note: '',
-        audio_description_cn: '', audio_description_en: '',
-        recorder_name: S.state.profile ? (S.state.profile.display_name || '') : '',
-        license: 'cc-by-sa'
+        place_cn: '', lng: null, lat: null,
+        audio_description_cn: '', audio_description_en: '', description_author: ''
       }
     };
 
@@ -274,11 +216,11 @@
     if (w.mode === 'create') {
       var d = loadDraft();
       if (d && draftHasContent(d.data)) {
-        Object.assign(w.data, d.data);
+        Object.keys(w.data).forEach(function (k) { if (d.data[k] != null) w.data[k] = d.data[k]; });
         /* The recording cannot be carried across, so a draft from mid-flow goes
            back to step 1 for the file and walks forward again — every answer is
            still filled in. */
-        w.step = d.hadFile ? 0 : (typeof d.step === 'number' ? d.step : 0);
+        w.step = 0;
         restored = d;
       }
     }
@@ -289,7 +231,7 @@
       + '<ol class="steps-indicator">'
       + '<li class="step-pill" data-pill="0">1 · Recording 录音</li>'
       + '<li class="step-pill" data-pill="1">2 · Location 地点</li>'
-      + '<li class="step-pill" data-pill="2">3 · Story 故事</li>'
+      + '<li class="step-pill" data-pill="2">3 · Descriptions 描述</li>'
       + '</ol>'
       + '<div id="w-step"></div>'
       + '<div class="wizard-nav">'
@@ -328,20 +270,9 @@
 
     function prefill(row) {
       w.row = row;
-      w.data.title_en = row.title_en; w.data.title_cn = row.title_cn;
-      w.data.category = row.category; w.data.time_of_day = row.time_of_day;
-      w.data.recorded_on = String(row.recorded_on).slice(0, 10);
-      w.data.lng = Number(row.lng); w.data.lat = Number(row.lat);
-      w.data.place_cn = row.place_cn; w.data.place_en = row.place_en || '';
-      w.data.story_cn = row.story_cn; w.data.story_en = row.story_en;
-      w.data.transcript_cn = row.transcript_cn;
-      w.data.dialect_name = row.dialect_name || '';
-      w.data.dialect_text = row.dialect_text || '';
-      w.data.dialect_note = row.dialect_note || '';
-      w.data.audio_description_cn = row.audio_description_cn;
-      w.data.audio_description_en = row.audio_description_en || '';
-      w.data.recorder_name = row.recorder_name;
-      w.data.license = row.license;
+      Object.keys(w.data).forEach(function (k) {
+        if (row[k] != null) w.data[k] = row[k];
+      });
     }
 
     /* ------------------------------ step machinery ------------------------ */
@@ -349,10 +280,11 @@
     function renderStep() {
       if (w._cleanupStep2) { w._cleanupStep2(); w._cleanupStep2 = null; }
       var stepEl = el.querySelector('#w-step');
-      if (w.step === 0) { stepEl.innerHTML = step1Html(w); bindStep1(stepEl); }
+      if (w.step === 0) { stepEl.innerHTML = step1Html(w); }
       else if (w.step === 1) { stepEl.innerHTML = step2Html(w); setupStep2(w, stepEl); }
       else { stepEl.innerHTML = step3Html(w); }
 
+      bindFiles(stepEl);
       el.querySelectorAll('.step-pill').forEach(function (p) {
         var n = Number(p.getAttribute('data-pill'));
         p.classList.toggle('is-current', n === w.step);
@@ -366,32 +298,20 @@
         : 'Next · 下一步';
     }
 
-    function bindStep1(stepEl) {
-      var fileInput = stepEl.querySelector('#w-file');
-      var drop = stepEl.querySelector('#w-drop');
-      var dropText = stepEl.querySelector('#w-drop-text');
-
-      async function setFile(file) {
-        var err = validateFile(file);
-        if (err) { S.showBanner(err, 'error'); return; }
-        err = await sniffAudio(file).catch(function () { return null; });
-        if (err) { S.showBanner(err, 'error'); return; }
-        w.file = file;
-        dropText.textContent = file.name + ' (' + (file.size / 1024 / 1024).toFixed(1) + ' MB) — click to change 点击更换';
-        drop.classList.add('has-file');
-      }
-
-      drop.addEventListener('click', function () { fileInput.click(); });
-      drop.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
-      });
-      fileInput.addEventListener('change', function () {
-        if (fileInput.files && fileInput.files[0]) setFile(fileInput.files[0]);
-      });
-      drop.addEventListener('dragover', function (e) { e.preventDefault(); });
-      drop.addEventListener('drop', function (e) {
-        e.preventDefault();
-        if (e.dataTransfer.files && e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+    function bindFiles(stepEl) {
+      stepEl.querySelectorAll('input[type=file]').forEach(function (input) {
+        input.addEventListener('change', function () {
+          var file = input.files[0];
+          if (!file) return;
+          var err = validateFile(file);
+          if (err) {
+            input.value = '';
+            S.showBanner(err, 'error');
+            return;
+          }
+          w.files[input.id] = file;
+          stepEl.querySelector('[data-file-note="' + input.id + '"]').textContent = file.name;
+        });
       });
     }
 
@@ -412,11 +332,12 @@
 
       function setCoords(lng, lat, place) {
         w.data.lng = lng; w.data.lat = lat;
-        if (place) w.data.place_cn = place;
+        if (place !== null) w.data.place_cn = place;
         stepEl.querySelector('#w-place-cn').value = w.data.place_cn;
         stepEl.querySelector('#w-lng').value = Number(lng).toFixed(6);
         stepEl.querySelector('#w-lat').value = Number(lat).toFixed(6);
         showSelected();
+        saveDraft(w);
       }
 
       toggleBtn.addEventListener('click', function () {
@@ -426,9 +347,6 @@
 
       stepEl.querySelector('#w-place-cn').addEventListener('input', function (e) {
         w.data.place_cn = e.target.value.trim(); showSelected();
-      });
-      stepEl.querySelector('#w-place-en').addEventListener('input', function (e) {
-        w.data.place_en = e.target.value.trim();
       });
       stepEl.querySelector('#w-lng').addEventListener('input', function (e) {
         w.data.lng = parseFloat(e.target.value); showSelected();
@@ -461,8 +379,9 @@
         var placeSearch = new AMap.PlaceSearch({ city: '上海', pageSize: 1 });
 
         function reverseGeocode(lng, lat) {
+          var initialName = w.data.place_cn;
           geocoder.getAddress([lng, lat], function (status, result) {
-            if (status === 'complete' && result.regeocode && pickerEl.isConnected && !destroyed) {
+            if (w.data.place_cn === initialName && Number(w.data.lng) === lng && Number(w.data.lat) === lat && status === 'complete' && result.regeocode && pickerEl.isConnected && !destroyed) {
               setCoords(lng, lat, result.regeocode.formattedAddress);
             }
           });
@@ -475,11 +394,11 @@
             map.add(marker);
             marker.on('dragend', function (e) {
               var p = e.target.getPosition();
-              setCoords(p.getLng(), p.getLat(), null);
+              setCoords(p.getLng(), p.getLat(), '');
               reverseGeocode(p.getLng(), p.getLat());
             });
           }
-          setCoords(lng, lat, place || null);
+          setCoords(lng, lat, place || '');
           if (!place) reverseGeocode(lng, lat);
           map.setCenter([lng, lat]);
         }
@@ -529,20 +448,10 @@
       if (w.step === 0) {
         if ((e = stepEl.querySelector('#w-title-en'))) d.title_en = e.value.trim();
         if ((e = stepEl.querySelector('#w-title-cn'))) d.title_cn = e.value.trim();
-        if ((e = stepEl.querySelector('#w-category'))) d.category = e.value;
-        if ((e = stepEl.querySelector('#w-time'))) d.time_of_day = e.value;
-        if ((e = stepEl.querySelector('#w-date'))) d.recorded_on = e.value;
       } else if (w.step === 2) {
-        if ((e = stepEl.querySelector('#w-story-cn'))) d.story_cn = e.value.trim();
-        if ((e = stepEl.querySelector('#w-story-en'))) d.story_en = e.value.trim();
-        if ((e = stepEl.querySelector('#w-transcript'))) d.transcript_cn = e.value.trim();
-        if ((e = stepEl.querySelector('#w-dialect-name'))) d.dialect_name = e.value.trim();
-        if ((e = stepEl.querySelector('#w-dialect-text'))) d.dialect_text = e.value.trim();
-        if ((e = stepEl.querySelector('#w-dialect-note'))) d.dialect_note = e.value.trim();
         if ((e = stepEl.querySelector('#w-ad-cn'))) d.audio_description_cn = e.value.trim();
         if ((e = stepEl.querySelector('#w-ad-en'))) d.audio_description_en = e.value.trim();
-        if ((e = stepEl.querySelector('#w-recorder'))) d.recorder_name = e.value.trim();
-        if ((e = stepEl.querySelector('#w-license'))) d.license = e.value;
+        if ((e = stepEl.querySelector('#w-author'))) d.description_author = e.value.trim();
       }
     }
 
@@ -551,9 +460,8 @@
       var err = null;
       captureFields();
       if (w.step === 0) {
-        if (w.mode === 'create' && !w.file) err = 'Choose an audio file. 请选择音频文件。';
+        if (!w.files.audio_path && !(w.row && w.row.audio_path)) err = 'Choose an audio file. 请选择音频文件。';
         else if (!w.data.title_en || !w.data.title_cn) err = 'Both titles are required. 请填写中英文标题。';
-        else if (!w.data.recorded_on) err = 'Pick the recording date. 请选择录音日期。';
       } else if (w.step === 1) {
         if (w.data.lng == null || isNaN(w.data.lng) || w.data.lat == null || isNaN(w.data.lat)) {
           err = 'Pick a location on the map or enter coordinates. 请在地图上选择位置或手动输入坐标。';
@@ -563,10 +471,11 @@
           err = 'The place name is required. 请填写地点名称。';
         }
       } else {
-        if (!w.data.story_cn || !w.data.story_en) err = 'The story is required in both languages. 请用中英文填写故事。';
-        else if (!w.data.transcript_cn) err = 'The Mandarin transcript is required. 请填写普通话文字稿。';
-        else if (!w.data.audio_description_cn) err = 'The audio description is required — it is written for visually impaired children. 请填写音频描述——它是为视障小朋友写的。';
-        else if (!w.data.recorder_name) err = 'The recorder name is required. 请填写录音人。';
+        if (!w.data.audio_description_cn || !w.data.audio_description_en) err = 'A written audio description is required in both languages. 请填写中英文声音描述。';
+        else if (!w.data.description_author) err = 'Enter the description author. 请填写描述作者。';
+        else if (['narration_cn_path', 'narration_en_path'].some(function (k) { return !w.files[k] && !(w.row && w.row[k]); })) {
+          err = 'Choose both recorded descriptions. 请选择中英文描述录音。';
+        }
       }
       if (err) { S.showBanner(err, 'error'); return; }
       if (w.step < 2) { w.step += 1; renderStep(); saveDraft(w); window.scrollTo(0, 0); }
@@ -575,28 +484,10 @@
 
     /* ------------------------------ save ---------------------------------- */
 
-    function buildPayload(includeSubmitter) {
-      var d = w.data;
-      var p = {
-        title_cn: d.title_cn, title_en: d.title_en,
-        category: d.category, time_of_day: d.time_of_day, recorded_on: d.recorded_on,
-        lng: Number(d.lng), lat: Number(d.lat), coord_system: 'gcj02',
-        place_cn: d.place_cn.trim(), place_en: d.place_en.trim() || null,
-        story_cn: d.story_cn, story_en: d.story_en, transcript_cn: d.transcript_cn,
-        dialect_name: d.dialect_name || null,
-        dialect_text: d.dialect_text || null,
-        dialect_note: d.dialect_note || null,
-        audio_description_cn: d.audio_description_cn,
-        audio_description_en: d.audio_description_en || null,
-        recorder_name: d.recorder_name, license: d.license
-      };
-      if (includeSubmitter) p.submitted_by = S.state.user.id;
-      return p;
-    }
-
     async function save() {
       if (w.saving) return;
       w.saving = true;
+      el.querySelector('#w-step').inert = true;
       var savingEl = el.querySelector('#w-saving');
       var nextBtn = el.querySelector('#w-next');
       savingEl.hidden = false;
@@ -612,103 +503,58 @@
       };
 
       try {
-        /* -------- create: row-first insert, upload, delete row on failure --- */
-        if (w.mode === 'create') {
-          var id = uuid();
-          var path = 'pending/' + id + '.' + extOf(w.file.name);
-          var payload = buildPayload(true);
+        var id = w.id || uuid();
+        var creating = !w.row;
+        var payload = Object.assign({}, w.data);
+        var keys = Object.keys(w.files);
+        var files = Object.assign({}, w.files);
+        var folder = w.row && w.row.status === 'approved' ? 'approved/' : 'pending/';
+        for (var key of keys) {
+          var invalid = await sniffAudio(files[key]);
+          if (invalid) throw new Error(files[key].name + ' · ' + invalid);
+          payload[key] = folder + id + '.' + key.replace('_path', '') + '.' + uuid() + '.' + extOf(files[key].name);
+        }
+        var row = w.row;
+        if (creating) {
           payload.id = id;
-          payload.audio_path = path;
-          var ins = await S.sb.from('sounds').insert(payload);
-          if (ins.error) throw new Error(ins.error.message + ' · 保存失败。');
-          var up = await storage.upload(path, w.file, { contentType: audioType(w.file) });
-          if (up.error) {
-            await S.sb.from('sounds').delete().eq('id', id);
-            throw new Error('Audio upload failed: ' + up.error.message + ' · 音频上传失败，请重试。');
-          }
-          if (w.isAdmin) {
-            var approvedPath = 'approved/' + id + '.' + extOf(w.file.name);
-            var mv = await storage.move(path, approvedPath);
-            if (mv.error) {
-              S.showBanner('Saved as pending — approve it from the Review tab to publish. 已保存为待审核，可在审核页发布。', 'info');
-              done('Sound saved as pending 声音已保存为待审核');
-              return;
-            }
-            var pub = await S.sb.from('sounds').update({
-              status: 'approved', audio_path: approvedPath,
-              approved_at: new Date().toISOString(), approved_by: S.state.user.id
-            }).eq('id', id);
-            if (pub.error) {
-              // Roll the object back so the pending row keeps pointing at a real file.
-              await storage.move(approvedPath, path).catch(function () {});
-              throw new Error(pub.error.message + ' · 发布失败。');
-            }
-          }
-          done('Sound submitted 声音已提交');
-          return;
+          payload.submitted_by = S.state.user.id;
+          var ins = await S.sb.from('sounds').insert(payload).select().single();
+          if (ins.error) throw ins.error;
+          row = ins.data;
         }
-
-        /* -------- edit: replace audio if needed, then save (resets to pending;
-                    admins republish via move + approve) --------------------- */
-        var base = buildPayload(false);
-        var oldPath = w.row.audio_path;
-        var newPath = null;
-
-        if (w.file) {
-          newPath = 'pending/' + w.id + '.' + extOf(w.file.name);
-          var up2 = await storage.upload(newPath, w.file, { upsert: true, contentType: audioType(w.file) });
-          if (up2.error) {
-            throw new Error('Audio upload failed: ' + up2.error.message + ' · 音频上传失败，请重试。');
+        var uploaded = [];
+        try {
+          for (var k of keys) {
+            var up = await storage.upload(payload[k], files[k], { contentType: audioType(files[k]) });
+            if (up.error) throw up.error;
+            uploaded.push(payload[k]);
           }
+        } catch (failure) {
+          if (uploaded.length) await storage.remove(uploaded);
+          if (creating) await S.sb.from('sounds').delete().eq('id', id).eq('updated_at', row.updated_at);
+          throw failure;
         }
-
-        // Only AFTER the row update commits — never leave a live row pointing
-        // at a deleted object (the old file stays put if the save fails).
-        function removeOld() {
-          if (w.file && oldPath && oldPath !== newPath) {
-            return storage.remove([oldPath]).catch(function () { /* best-effort */ });
+        if (!creating) {
+          payload.status = folder === 'approved/' ? 'approved' : 'pending';
+          var upd = await S.sb.from('sounds').update(payload).eq('id', id)
+            .eq('updated_at', row.updated_at).select().single();
+          if (upd.error) {
+            if (uploaded.length && upd.status >= 400 && upd.status < 500) await storage.remove(uploaded);
+            throw upd.error;
           }
-          return Promise.resolve();
+          var replaced = keys.map(function (k) { return row[k]; }).filter(Boolean);
+          if (replaced.length) await storage.remove(replaced);
+          row = upd.data;
         }
-
-        var currentPath = newPath || oldPath;
-        if (w.isAdmin && currentPath.indexOf('approved/') !== 0) {
-          // Land as pending first (folder trigger), then move the object and publish.
-          base.status = 'pending';
-          if (newPath) base.audio_path = newPath;
-          var updA = await S.sb.from('sounds').update(base).eq('id', w.id);
-          if (updA.error) throw new Error(updA.error.message + ' · 保存失败。');
-          await removeOld();
-          var approvedPath = 'approved/' + w.id + '.' + extOf(currentPath);
-          var mv2 = await storage.move(currentPath, approvedPath);
-          if (mv2.error) {
-            S.showBanner('Saved as pending — the audio could not be moved; approve it from the Review tab. 已保存为待审核；音频移动失败，请在审核页通过。', 'info');
-            done('Saved as pending 已保存为待审核');
+        if (w.isAdmin && row.status !== 'approved') {
+          try { await S.publishSound(row); }
+          catch (error) {
+            done('Saved for review · 已保存为待审核');
+            S.showBanner('Could not publish · 发布失败：' + error.message, 'error');
             return;
           }
-          var pub2 = await S.sb.from('sounds').update({
-            status: 'approved', audio_path: approvedPath,
-            approved_at: new Date().toISOString(), approved_by: S.state.user.id
-          }).eq('id', w.id);
-          if (pub2.error) {
-            // Roll the object back so the pending row keeps pointing at a real file.
-            await storage.move(approvedPath, currentPath).catch(function () {});
-            throw new Error(pub2.error.message + ' · 发布失败。');
-          }
-        } else if (w.isAdmin) {
-          // Already approved: plain field update, keep status and path.
-          var updB = await S.sb.from('sounds').update(base).eq('id', w.id);
-          if (updB.error) throw new Error(updB.error.message + ' · 保存失败。');
-          await removeOld();
-        } else {
-          // Member resubmit: any save resets the row to pending (RLS enforces).
-          base.status = 'pending';
-          if (newPath) base.audio_path = newPath;
-          var updC = await S.sb.from('sounds').update(base).eq('id', w.id);
-          if (updC.error) throw new Error(updC.error.message + ' · 保存失败。');
-          await removeOld();
         }
-        done('Saved 已保存');
+        done(w.isAdmin ? 'Published 已发布' : 'Submitted for review 已提交审核');
       } catch (err) {
         var msg = err.message || 'Save failed. 保存失败。';
         if (msg.indexOf('TOO_MANY_PENDING') !== -1) {
@@ -719,6 +565,7 @@
         S.showBanner(msg, 'error');
       } finally {
         w.saving = false;
+        if (savingEl.isConnected) el.querySelector('#w-step').inert = false;
         savingEl.hidden = true;
         nextBtn.disabled = false;
       }
@@ -754,7 +601,7 @@
 
     if (restored) {
       S.showBanner(restored.hadFile
-        ? 'We kept your draft — please choose the recording again. 已保留你的草稿，请重新选择录音文件。'
+        ? 'We kept your draft — please choose the three recordings again. 已保留你的草稿，请重新选择录音文件。'
         : 'We kept your draft. 已保留你的草稿。', 'info');
     }
 
@@ -792,7 +639,7 @@
         + '<h3>' + S.esc(row.title_en) + ' <span class="list-cn">' + S.esc(row.title_cn) + '</span></h3>'
         + S.statusBadge(row.status)
         + '</div>'
-        + '<div class="list-meta">' + S.esc(c.cn) + ' · ' + S.esc(t.cn) + ' · ' + S.esc(row.place_cn)
+        + '<div class="list-meta">' + S.esc([c.cn, t.cn, row.place_cn].filter(Boolean).join(' · '))
         + ' · submitted ' + S.esc(String(row.created_at).slice(0, 10)) + '</div>'
         + (row.review_note
           ? '<div class="review-note-box"><strong>Note from the admin · 管理员意见</strong><p>' + S.esc(row.review_note) + '</p></div>'
@@ -850,13 +697,14 @@
       }
       btn.disabled = true;
       (async function () {
-        if (row.audio_path) await S.sb.storage.from('audio').remove([row.audio_path]);  // best-effort
-        var del = await S.sb.from('sounds').delete().eq('id', id);
+
+        var del = await S.sb.from('sounds').delete().eq('id', id).eq('updated_at', row.updated_at).select('id').single();
         if (del.error) {
           S.showBanner('Could not withdraw: ' + del.error.message + ' · 撤回失败。', 'error');
           btn.disabled = false;
           return;
         }
+        await S.sb.storage.from('audio').remove(S.recordingPaths(row));
         S.announce('Withdrawn 已撤回');
         refresh();
       })();

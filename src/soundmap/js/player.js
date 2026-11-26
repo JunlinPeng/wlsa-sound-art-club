@@ -18,7 +18,8 @@
   var iconPause = toggleBtn.querySelector('.icon-pause');
 
   var current = null;              // { sound, url }
-  var urlCache = {};               // sound.id -> { url, expiresAt }
+  var urlCache = {};               // audio_path -> { url, expiresAt }
+  var selection = 0;
   var retried = false;
   var errored = false;             // the 'error' event already reported this load
 
@@ -28,12 +29,12 @@
      public via 4-hour signed URLs, cached per session and refreshed on 403. */
   async function signedUrl(sound) {
     var now = Date.now();
-    var hit = urlCache[sound.id];
+    var hit = urlCache[sound.audio_path];
     if (hit && hit.expiresAt > now + 60000) return hit.url;
 
     var res = await SB().storage.from('audio').createSignedUrl(sound.audio_path, 14400);
     if (res.error) throw res.error;
-    urlCache[sound.id] = { url: res.data.signedUrl, expiresAt: now + 14400 * 1000 - 60000 };
+    urlCache[sound.audio_path] = { url: res.data.signedUrl, expiresAt: now + 14400 * 1000 - 60000 };
     return res.data.signedUrl;
   }
 
@@ -48,9 +49,8 @@
     current = { sound: sound, url: url };
     errored = false;
     titleEl.textContent = sound.title_en + ' · ' + sound.title_cn;
-    subEl.textContent = window.SoundMap.label('category', sound.category).cn + ' · '
-      + window.SoundMap.label('time', sound.time_of_day).cn + ' — '
-      + (sound.place_cn || '');
+    subEl.textContent = [sound.trackLabel, window.SoundMap.label('category', sound.category).cn,
+      window.SoundMap.label('time', sound.time_of_day).cn, sound.place_cn].filter(Boolean).join(' · ');
     storyLink.href = '#/sound/' + sound.id;
     storyLink.hidden = false;
     bar.hidden = false;
@@ -87,7 +87,8 @@
       window.SoundMap.showBanner('The site is not configured yet — fill in config.js first. 网站尚未配置，请先填写 config.js。', 'error');
       return;
     }
-    if (current && current.sound.id === sound.id) {
+    var request = ++selection;
+    if (current && current.sound.audio_path === sound.audio_path) {
       if (audio.paused) playCurrent();
       else { audio.pause(); setBarState('paused'); }
       return;
@@ -96,15 +97,18 @@
     setBarState('loading');
     try {
       var url = await signedUrl(sound);
+      if (selection !== request) return;
       fill(sound, url);
       start();
     } catch (err) {
+      if (selection !== request) return;
       setBarState('paused');
       window.SoundMap.showBanner('Could not load the audio for this sound. ' + err.message + ' · 无法加载这段声音的音频。', 'error');
     }
   }
 
   function stop() {
+    selection++;
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
@@ -145,8 +149,10 @@
     if (!retried) {
       retried = true;
       var sound = current.sound;
-      delete urlCache[sound.id];
+      var request = selection;
+      delete urlCache[sound.audio_path];
       signedUrl(sound).then(function (url) {
+        if (selection !== request) return;
         audio.src = url;
         audio.play().catch(function () { setBarState('paused'); });
       }).catch(function () {

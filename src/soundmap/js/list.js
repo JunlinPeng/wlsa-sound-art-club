@@ -17,16 +17,14 @@
     var t = S.label('time', sound.time_of_day);
     var c = S.label('category', sound.category);
     return '<article class="card list-item">'
-      + '<span class="time-dot list-dot" style="--dot-color:' + S.TIME_COLORS[sound.time_of_day] + '"></span>'
+      + '<span class="time-dot list-dot" style="--dot-color:' + (S.TIME_COLORS[sound.time_of_day] || 'var(--muted)') + '"></span>'
       + '<div>'
       + '<h3>' + S.esc(sound.title_en) + '</h3>'
       + '<div class="list-cn">' + S.esc(sound.title_cn) + '</div>'
-      + '<div class="list-meta">' + S.esc(c.cn) + ' · ' + S.esc(t.cn)
-      + (sound.place_cn ? ' · ' + S.esc(sound.place_cn) : '')
-      + ' · ' + S.esc(fmtDate(sound.recorded_on)) + '</div>'
+      + '<div class="list-meta">' + S.esc([c.cn, t.cn, sound.place_cn, fmtDate(sound.recorded_on)].filter(Boolean).join(' · ')) + '</div>'
       + '<div class="list-actions">'
       + '<button type="button" class="btn btn-sm btn-primary" data-action="play" data-id="' + S.esc(sound.id) + '">Play 播放</button>'
-      + '<a class="btn btn-sm" href="#/sound/' + S.esc(sound.id) + '">Story 故事</a>'
+      + '<a class="btn btn-sm" href="#/sound/' + S.esc(sound.id) + '">Details 详情</a>'
       + '</div>'
       + (sound.audio_description_cn
         ? '<details><summary>音频描述 · Audio description for visually impaired listeners</summary>'

@@ -123,12 +123,12 @@
         + '<h3>' + S.esc(sound.title_en) + '</h3>'
         + '<div class="popup-cn">' + S.esc(sound.title_cn) + '</div>'
         + '<div class="popup-meta">'
-        + '<span class="time-dot" style="--dot-color:' + S.TIME_COLORS[sound.time_of_day] + '"></span>'
-        + '<span>' + S.esc(t.cn) + ' · ' + S.esc(c.cn) + '</span>'
+        + '<span class="time-dot" style="--dot-color:' + (S.TIME_COLORS[sound.time_of_day] || 'var(--muted)') + '"></span>'
+        + '<span>' + S.esc([t.cn, c.cn].filter(Boolean).join(' · ') || sound.place_cn) + '</span>'
         + '</div>'
         + '<div class="popup-actions">'
         + '<button type="button" class="btn btn-primary btn-sm" data-action="play" data-id="' + S.esc(sound.id) + '">Play 播放</button>'
-        + '<a class="btn btn-sm" href="#/sound/' + S.esc(sound.id) + '">Story 故事</a>'
+        + '<a class="btn btn-sm" href="#/sound/' + S.esc(sound.id) + '">Details 详情</a>'
         + '</div></div>';
     }
 

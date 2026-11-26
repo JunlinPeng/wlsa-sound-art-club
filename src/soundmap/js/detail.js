@@ -26,17 +26,17 @@
       var t = S.label('time', sound.time_of_day);
       var lic = LICENSE_LABELS[sound.license] || sound.license;
       return '<div class="detail-meta">'
-        + '<span class="badge badge-approved">' + S.esc(c.cn) + ' · ' + S.esc(c.en) + '</span>'
-        + '<span class="badge badge-approved">' + S.esc(t.cn) + ' · ' + S.esc(t.en) + '</span>'
+        + (sound.category ? '<span class="badge badge-approved">' + S.esc(c.cn) + ' · ' + S.esc(c.en) + '</span>' : '')
+        + (sound.time_of_day ? '<span class="badge badge-approved">' + S.esc(t.cn) + ' · ' + S.esc(t.en) + '</span>' : '')
         + '</div>'
         + '<div class="detail-grid">'
         + '<div class="card"><h3>Place · 地点</h3><p>' + S.esc(sound.place_cn || '') + (sound.place_en ? '<br>' + S.esc(sound.place_en) : '') + '</p></div>'
-        + '<div class="card"><h3>Recorded · 录音</h3><p>'
+        + (sound.recorded_on || sound.recorder_name ? '<div class="card"><h3>Recorded · 录音</h3><p>'
         + S.esc(sound.recorded_on ? String(sound.recorded_on).slice(0, 10) : '')
         + ' · ' + S.esc(t.cn)
         + '<br>' + S.esc(sound.recorder_name || '')
-        + '</p></div>'
-        + '<div class="card"><h3>License · 授权</h3><p>' + S.esc(lic) + '</p></div>'
+        + '</p></div>' : '')
+        + (lic ? '<div class="card"><h3>License · 授权</h3><p>' + S.esc(lic) + '</p></div>' : '')
         + '<div class="card"><h3>Coordinates · 坐标</h3><p>' + S.esc(sound.lng) + ', ' + S.esc(sound.lat) + '<br><span style="color:var(--muted)">GCJ-02 (AMap)</span></p></div>'
         + '</div>';
     }
@@ -78,16 +78,22 @@
         + metaHtml(sound)
         + '<div class="audio-desc-box">'
         + '<h3><span aria-hidden="true">🔊</span> Audio description · 声音描述</h3>'
-        + '<p class="audio-desc-text">' + S.esc(sound.audio_description_cn) + '</p>'
-        + (sound.audio_description_en ? '<p style="color:var(--muted)">' + S.esc(sound.audio_description_en) + '</p>' : '')
-        + '<button type="button" class="btn btn-sm" id="detail-speak">Read aloud · 朗读</button>'
+        + (sound.description_author ? '<p>Description by · 描述作者：' + S.esc(sound.description_author) + '</p>' : '')
+        + ['cn', 'en'].map(function (lang) {
+          var name = lang === 'cn' ? '中文' : 'English';
+          var description = sound['audio_description_' + lang];
+          var path = sound['narration_' + lang + '_path'];
+          return (description ? '<p class="lang-label">' + name + '</p><p class="audio-desc-text">' + S.esc(description) + '</p>' : '')
+            + (path ? '<button type="button" class="btn btn-sm" data-narration="' + lang + '">Play description · 播放描述 (' + name + ')</button>' : '');
+        }).join('')
+        + (!sound.narration_cn_path ? '<button type="button" class="btn btn-sm" id="detail-speak">Read aloud · 朗读</button>' : '')
         + '</div>'
-        + '<div class="detail-block"><h3>The story · 声音背后的故事</h3>'
+        + (sound.story_en || sound.story_cn ? '<div class="detail-block"><h3>The story · 声音背后的故事</h3>'
         + '<p class="lang-label">EN</p><p class="detail-story">' + S.esc(sound.story_en) + '</p>'
         + '<p class="lang-label">中文</p><p class="detail-story">' + S.esc(sound.story_cn) + '</p>'
-        + '</div>'
-        + '<div class="detail-block"><h3>Mandarin transcript · 普通话文字稿</h3>'
-        + '<p>' + S.esc(sound.transcript_cn) + '</p></div>'
+        + '</div>' : '')
+        + (sound.transcript_cn ? '<div class="detail-block"><h3>Mandarin transcript · 普通话文字稿</h3>'
+        + '<p>' + S.esc(sound.transcript_cn) + '</p></div>' : '')
         + (sound.dialect_text || sound.dialect_name
           ? '<div class="detail-block"><h3>Dialect · 方言</h3>'
             + (sound.dialect_name ? '<p class="lang-label">' + S.esc(sound.dialect_name) + '</p>' : '')
@@ -100,6 +106,15 @@
 
       el.innerHTML = html;
 
+      el.querySelectorAll('[data-narration]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var lang = btn.dataset.narration;
+          S.Player.toggle(Object.assign({}, sound, {
+            audio_path: sound['narration_' + lang + '_path'],
+            trackLabel: lang === 'cn' ? '中文描述' : 'English description'
+          }));
+        });
+      });
       var speakBtn = el.querySelector('#detail-speak');
       if (speakBtn) {
         speakBtn.addEventListener('click', function () { speak(sound.audio_description_cn); });

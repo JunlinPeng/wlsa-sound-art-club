@@ -15,6 +15,8 @@ command -v psql >/dev/null 2>&1 || { echo "ERROR: psql not found — install Pos
 echo "Applying scripts/sql/001_init.sql ..."
 psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f "$ROOT/scripts/sql/001_init.sql"
 
+psql "$SUPABASE_DB_URL" --single-transaction -v ON_ERROR_STOP=1 -f "$ROOT/scripts/sql/002_bilingual_recordings.sql"
+
 echo "Verifying tables ..."
 TABLES=$(psql "$SUPABASE_DB_URL" -Atc \
   "select count(*) from information_schema.tables where table_schema='public' and table_name in ('profiles','sounds');")

@@ -8,7 +8,7 @@
 // (tests/check_soundmap.py fails the build if it does — it lives only in the
 // gitignored scripts/.env).
 // ============================================================================
-window.SOUNDMAP_CONFIG = {
+globalThis.SOUNDMAP_CONFIG = {
   // AMap console (lbs.amap.com) -> 应用管理 -> your Web端 (JS API) key
   AMAP_KEY: 'YOUR_AMAP_KEY',
   // The 安全密钥 shown next to the key (mandatory for keys issued after 2021-12)

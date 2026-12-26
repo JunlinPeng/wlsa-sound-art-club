@@ -90,6 +90,15 @@
       total = res.count;
       var rows = res.data || [];
       itemsEl.innerHTML = rows.map(cardHtml).join('');
+      itemsEl.querySelectorAll('[data-action="play"]').forEach(function (btn, index) {
+        var sound = rows[index];
+        btn.addEventListener('pointerenter', function () { S.Player.prepare(sound); });
+        btn.addEventListener('focus', function () { S.Player.prepare(sound); });
+        btn.addEventListener('click', function (event) {
+          event.stopPropagation();
+          S.Player.toggle(sound);
+        });
+      });
 
       countEl.hidden = false;
       countEl.textContent = 'Showing ' + rows.length + ' of ' + total + ' · 显示 ' + rows.length + ' / ' + total + ' 个声音';

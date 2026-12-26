@@ -7,6 +7,12 @@
 (function () {
   'use strict';
 
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./audio-worker.js').catch(function () {
+      // The native media URL also works without a worker.
+    });
+  }
+
   var bar = document.getElementById('player-bar');
   var audio = document.getElementById('player-audio');
   var toggleBtn = document.getElementById('player-toggle');
@@ -18,7 +24,7 @@
   var iconPause = toggleBtn.querySelector('.icon-pause');
 
   var current = null;              // { sound, url }
-  var urlCache = {};               // audio_path -> { url, expiresAt }
+  var urlCache = {};               // audio_path -> { promise, expiresAt }
   var selection = 0;
   var retried = false;
   var errored = false;             // the 'error' event already reported this load
@@ -27,15 +33,28 @@
 
   /* Signed URLs: the audio bucket is PRIVATE. Approved audio is served to the
      public via 4-hour signed URLs, cached per session and refreshed on 403. */
-  async function signedUrl(sound) {
-    var now = Date.now();
-    var hit = urlCache[sound.audio_path];
-    if (hit && hit.expiresAt > now + 60000) return hit.url;
+  function signedUrl(sound) {
+    var path = sound.audio_path;
+    var hit = urlCache[path];
+    if (hit && hit.expiresAt > Date.now() + 60000) return hit.promise;
 
-    var res = await SB().storage.from('audio').createSignedUrl(sound.audio_path, 14400);
-    if (res.error) throw res.error;
-    urlCache[sound.audio_path] = { url: res.data.signedUrl, expiresAt: now + 14400 * 1000 - 60000 };
-    return res.data.signedUrl;
+    // Share an in-flight signing request with Play if the visitor clicks early.
+    var entry = { expiresAt: Date.now() + 14400 * 1000 };
+    entry.promise = SB().storage.from('audio').createSignedUrl(path, 14400).then(function (res) {
+      if (res.error) throw res.error;
+      return res.data.signedUrl;
+    }).catch(function (err) {
+      if (urlCache[path] === entry) delete urlCache[path];
+      throw err;
+    });
+    urlCache[path] = entry;
+    return entry.promise;
+  }
+
+  function prepare(sound) {
+    if (sound.audio_path && SB()) {
+      signedUrl(sound).catch(function () { /* Play will retry and report a persistent error. */ });
+    }
   }
 
   function setBarState(state) {
@@ -45,9 +64,7 @@
     toggleBtn.setAttribute('aria-label', state === 'playing' ? 'Pause 暂停' : 'Play 播放');
   }
 
-  function fill(sound, url) {
-    current = { sound: sound, url: url };
-    errored = false;
+  function showTrack(sound) {
     titleEl.textContent = sound.title_en + ' · ' + sound.title_cn;
     subEl.textContent = [sound.trackLabel, window.SoundMap.label('category', sound.category).cn,
       window.SoundMap.label('time', sound.time_of_day).cn, sound.place_cn].filter(Boolean).join(' · ');
@@ -55,18 +72,24 @@
     storyLink.hidden = false;
     bar.hidden = false;
     document.body.classList.add('player-open');
-    audio.src = url;
   }
 
   /* play() rejects without firing an error event in some failure modes;
      report that unless the error event already said something specific. */
   function playCurrent() {
     setBarState('loading');
+    var track = current;
     return audio.play().then(function () {
+      if (current !== track) return false;
       setBarState('playing');
       return true;
     }).catch(function (err) {
+      if (current !== track) return false;
       setBarState('paused');
+      if (err && err.name === 'NotAllowedError') {
+        subEl.textContent = 'Tap Play to start · 请点击播放';
+        return false;
+      }
       if (!errored && (!err || err.name !== 'AbortError')) {
         window.SoundMap.showBanner('Playback failed. 播放失败，请重试。', 'error');
       }
@@ -76,7 +99,7 @@
 
   function start() {
     playCurrent().then(function (ok) {
-      if (ok) {
+      if (ok && current) {
         window.SoundMap.announce('Now playing: ' + current.sound.title_en + ' · 正在播放：' + current.sound.title_cn);
       }
     });
@@ -88,31 +111,44 @@
       return;
     }
     var request = ++selection;
-    if (current && current.sound.audio_path === sound.audio_path) {
+    if (current && current.sound.audio_path === sound.audio_path && !audio.error) {
       if (audio.paused) playCurrent();
       else { audio.pause(); setBarState('paused'); }
       return;
     }
+    if (audio.error && current) delete urlCache[current.sound.audio_path];
+    stopTrack();
     retried = false;
+    errored = false;
+    showTrack(sound);
+    subEl.textContent = 'Loading audio… 正在加载音频…';
+    toggleBtn.disabled = true;
     setBarState('loading');
     try {
       var url = await signedUrl(sound);
       if (selection !== request) return;
-      fill(sound, url);
+      current = { sound: sound, url: url };
+      toggleBtn.disabled = false;
+      audio.src = url;
       start();
     } catch (err) {
       if (selection !== request) return;
-      setBarState('paused');
+      stop();
       window.SoundMap.showBanner('Could not load the audio for this sound. ' + err.message + ' · 无法加载这段声音的音频。', 'error');
     }
   }
 
-  function stop() {
-    selection++;
+  function stopTrack() {
+    current = null;
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
-    current = null;
+  }
+
+  function stop() {
+    selection++;
+    stopTrack();
+    toggleBtn.disabled = false;
     bar.hidden = true;
     document.body.classList.remove('player-open');
     setBarState('paused');
@@ -120,26 +156,28 @@
 
   toggleBtn.addEventListener('click', function () {
     if (!current) return;
-    if (audio.paused) playCurrent();
+    if (audio.error) toggle(current.sound);
+    else if (audio.paused) playCurrent();
     else { audio.pause(); setBarState('paused'); }
   });
 
   closeBtn.addEventListener('click', stop);
 
-  audio.addEventListener('playing', function () { setBarState('playing'); });
+  audio.addEventListener('playing', function () {
+    if (current) showTrack(current.sound);
+    setBarState('playing');
+  });
   audio.addEventListener('pause', function () { if (current) setBarState('paused'); });
   audio.addEventListener('ended', function () { setBarState('paused'); });
   audio.addEventListener('error', function () {
-    if (!current) return;
+    if (!current || !audio.error) return;
     var code = audio.error && audio.error.code;
     errored = true;
-    /* 3 = MEDIA_ERR_DECODE, 4 = MEDIA_ERR_SRC_NOT_SUPPORTED: the bytes are
-       simply unplayable (e.g. MPEG Layer II mislabeled as .mp3) — re-signing
-       the same bytes cannot help, so say what is actually wrong. */
-    if (code === 3 || code === 4) {
+    subEl.textContent = 'Playback interrupted · 点击重试';
+    // Some browsers also report an expired or interrupted URL as code 4.
+    if (code === 3 || (code === 4 && retried)) {
       setBarState('paused');
-      window.SoundMap.showBanner('This recording uses a format your browser can\'t play (it may be MP2, not MP3). '
-        + '这段录音的格式浏览器无法播放（可能是 MP2 而非 MP3）。', 'error');
+      window.SoundMap.showBanner('Could not play this recording. Tap Play to retry. 音频无法播放，请点击播放重试。', 'error');
       return;
     }
     /* 1 = MEDIA_ERR_ABORTED: the user or the app interrupted; no banner. */
@@ -156,6 +194,7 @@
         audio.src = url;
         audio.play().catch(function () { setBarState('paused'); });
       }).catch(function () {
+        if (selection !== request) return;
         setBarState('paused');
         window.SoundMap.showBanner('Audio failed to load. 音频加载失败，请稍后再试。', 'error');
       });
@@ -167,6 +206,7 @@
 
   window.SoundMap = window.SoundMap || {};
   window.SoundMap.Player = {
+    prepare: prepare,
     toggle: toggle,
     stop: stop,
     isPlaying: function (id) { return !!(current && current.sound.id === id && !audio.paused); }

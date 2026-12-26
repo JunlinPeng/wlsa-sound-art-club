@@ -512,6 +512,7 @@
         for (var key of keys) {
           var invalid = await sniffAudio(files[key]);
           if (invalid) throw new Error(files[key].name + ' · ' + invalid);
+          if (extOf(files[key].name) === 'm4a') files[key] = await S.prepareM4a(files[key]);
           payload[key] = folder + id + '.' + key.replace('_path', '') + '.' + uuid() + '.' + extOf(files[key].name);
         }
         var row = w.row;

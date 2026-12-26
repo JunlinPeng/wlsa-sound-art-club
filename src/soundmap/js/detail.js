@@ -106,14 +106,19 @@
 
       el.innerHTML = html;
 
+      S.Player.prepare(sound);
+      el.querySelector('[data-action="play"]').addEventListener('click', function (event) {
+        event.stopPropagation();
+        S.Player.toggle(sound);
+      });
       el.querySelectorAll('[data-narration]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var lang = btn.dataset.narration;
-          S.Player.toggle(Object.assign({}, sound, {
-            audio_path: sound['narration_' + lang + '_path'],
-            trackLabel: lang === 'cn' ? '中文描述' : 'English description'
-          }));
+        var lang = btn.dataset.narration;
+        var track = Object.assign({}, sound, {
+          audio_path: sound['narration_' + lang + '_path'],
+          trackLabel: lang === 'cn' ? '中文描述' : 'English description'
         });
+        S.Player.prepare(track);
+        btn.addEventListener('click', function () { S.Player.toggle(track); });
       });
       var speakBtn = el.querySelector('#detail-speak');
       if (speakBtn) {

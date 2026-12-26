@@ -3,7 +3,7 @@
 // TODO(launch): fill these in (see playbooks/launch-soundmap.md step 3), then
 // run `python tests/check_soundmap.py` — it FAILS while placeholders remain.
 // ============================================================================
-window.SOUNDMAP_CONFIG = {
+globalThis.SOUNDMAP_CONFIG = {
   AMAP_KEY: '1b60e380481dfe9726e834ae5c4b51ac',
   AMAP_SECURITY_CODE: 'c6531800d6eb0dd94d6e820782be6bb1',
   SUPABASE_URL: 'https://teiocbsykwauegssuukh.supabase.co',

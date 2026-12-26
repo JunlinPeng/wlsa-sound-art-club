@@ -10,7 +10,8 @@ self.addEventListener('activate', function (event) {
 
 self.addEventListener('fetch', function (event) {
   var request = event.request;
-  if (request.destination !== 'audio' || request.method !== 'GET') return;
+  if (request.method !== 'GET') return;
+  if (request.destination !== 'audio' && request.destination !== '') return;
   if (!request.url.startsWith(self.SOUNDMAP_CONFIG.SUPABASE_URL + '/storage/v1/object/sign/audio/')) return;
   var range = /^bytes=(\d+)-$/.exec(request.headers.get('Range') || '');
   if (!range) return;

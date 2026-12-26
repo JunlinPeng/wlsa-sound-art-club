@@ -7,9 +7,20 @@
 (function () {
   'use strict';
 
+  // On a first visit the worker can still be installing when Play is tapped.
+  // Bound that wait so browsers without worker support use native streaming.
+  var streamingReady = Promise.resolve();
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./audio-worker.js').catch(function () {
-      // The native media URL also works without a worker.
+    streamingReady = new Promise(function (resolve) {
+      function ready() {
+        navigator.serviceWorker.removeEventListener('controllerchange', ready);
+        resolve();
+      }
+      navigator.serviceWorker.addEventListener('controllerchange', ready);
+      navigator.serviceWorker.register('./audio-worker.js').then(function () {
+        if (navigator.serviceWorker.controller) ready();
+      }).catch(ready);
+      setTimeout(ready, 12000);
     });
   }
 
@@ -105,6 +116,48 @@
     });
   }
 
+  // Some browsers wait for the tail of an MP3 before decoding its first
+  // frame. Append complete buffers as they arrive on browsers with MP3 MSE.
+  function attachAudio(track) {
+    if (!/\.mp3$/i.test(track.sound.audio_path) || !window.MediaSource ||
+        !MediaSource.isTypeSupported('audio/mpeg')) {
+      audio.src = track.url;
+      return;
+    }
+    var source = new MediaSource();
+    track.controller = new AbortController();
+    track.objectUrl = URL.createObjectURL(source);
+    source.addEventListener('sourceopen', async function () {
+      if (track !== current) return;
+      try {
+        var buffer = source.addSourceBuffer('audio/mpeg');
+        var response = await fetch(track.url, {
+          headers: { Range: 'bytes=0-' }, signal: track.controller.signal
+        });
+        if (!response.ok) throw new Error('Audio unavailable');
+        var reader = response.body.getReader();
+        while (current === track && source.readyState === 'open') {
+          var chunk = await reader.read();
+          if (current !== track) return;
+          if (chunk.done) {
+            source.endOfStream();
+            break;
+          }
+          await new Promise(function (resolve) {
+            buffer.addEventListener('updateend', resolve, { once: true });
+            buffer.appendBuffer(chunk.value);
+          });
+        }
+      } catch (err) {
+        if (current !== track) return;
+        track.controller.abort();
+        audio.src = track.url;
+        playCurrent();
+      }
+    }, { once: true });
+    audio.src = track.objectUrl;
+  }
+
   async function toggle(sound) {
     if (!window.SoundMap.sb) {
       window.SoundMap.showBanner('The site is not configured yet — fill in config.js first. 网站尚未配置，请先填写 config.js。', 'error');
@@ -126,10 +179,11 @@
     setBarState('loading');
     try {
       var url = await signedUrl(sound);
+      await streamingReady;
       if (selection !== request) return;
       current = { sound: sound, url: url };
       toggleBtn.disabled = false;
-      audio.src = url;
+      attachAudio(current);
       start();
     } catch (err) {
       if (selection !== request) return;
@@ -139,6 +193,8 @@
   }
 
   function stopTrack() {
+    if (current && current.controller) current.controller.abort();
+    if (current && current.objectUrl) URL.revokeObjectURL(current.objectUrl);
     current = null;
     audio.pause();
     audio.removeAttribute('src');
@@ -164,7 +220,8 @@
   closeBtn.addEventListener('click', stop);
 
   audio.addEventListener('playing', function () {
-    if (current) showTrack(current.sound);
+    if (!current) return;
+    showTrack(current.sound);
     setBarState('playing');
   });
   audio.addEventListener('pause', function () { if (current) setBarState('paused'); });
@@ -191,8 +248,11 @@
       delete urlCache[sound.audio_path];
       signedUrl(sound).then(function (url) {
         if (selection !== request) return;
-        audio.src = url;
-        audio.play().catch(function () { setBarState('paused'); });
+        stopTrack();
+        current = { sound: sound, url: url };
+        errored = false;
+        attachAudio(current);
+        start();
       }).catch(function () {
         if (selection !== request) return;
         setBarState('paused');
